@@ -1,24 +1,13 @@
 <?php
-if (!file_exists("Parsedown.php") || !file_exists("helpers.php") || !file_exists("locales.php")) {
-    die("Error: Missing core files.");
+define("QW_VERSION", "0.0.1");
+
+if (!file_exists("config.php") || !file_exists("Parsedown.php") || !file_exists("helpers.php") || !file_exists("locales.php")) {
+    die("Error: Missing core files (config.php, helpers.php, etc.).");
 }
 
+include_once "config.php";
 include_once "Parsedown.php";
 include_once "helpers.php";
-
-//=============================================================//
-//
-// CONFIGURATION
-//
-
-date_default_timezone_set("Europe/Istanbul");
-
-define("QW_SITE_NAME", "Qwiki");
-define("QW_SITE_TAGLINE", "Knowledge, simplified.");
-define("QW_DIR_WIKI", "wiki");
-define("QW_PAGE_INDEX", "index");
-define("QW_PAGE_404", "__wiki__" . DIRECTORY_SEPARATOR . "404");
-define("QW_DEFAULT_LANG", "en");
 
 //=============================================================//
 
@@ -39,6 +28,10 @@ $lang = $i18n[$activeLang];
 $requestedPage = $_GET["page"] ?? QW_PAGE_INDEX;
 $requestedPage = preg_replace('/[^a-zA-Z0-9\/_-]/', '', $requestedPage);
 $requestedPage = trim($requestedPage, "/");
+
+if ($requestedPage === "__wiki__/info" && QW_DISABLE_INFO_PAGE) {
+    $requestedPage = QW_PAGE_404;
+}
 
 $segments = array_filter(explode("/", $requestedPage), function ($s) {
     return $s !== "" && $s !== "." && $s !== "..";
@@ -74,22 +67,19 @@ if (file_exists($filePath)) {
 }
 
 $parsedown = new Parsedown();
-$contentHtml = $parsedown->text($markdown);
-
-$contentHtml = preg_replace_callback('/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/', function($matches) use ($safePagePath) {
-    $page = trim($matches[1]);
-    $title = isset($matches[2]) ? trim($matches[2]) : $page;
+// Resolve wiki-links [[slug|title]] or [[slug]] BEFORE Markdown parsing
+// to avoid issues with special characters like underscores in slugs.
+$content = preg_replace_callback('/\[\[([^|\]]+)(?:\|([^\]]+))?\]\]/', function($matches) use ($safePagePath) {
+    $slug = trim($matches[1]);
+    $title = isset($matches[2]) ? trim($matches[2]) : $slug;
     
-    // Resolve relative links
-    if (strpos($page, './') === 0 || strpos($page, '../') === 0) {
-        $currentDir = dirname($safePagePath);
-        if ($currentDir === '.') $currentDir = '';
-        
-        $combined = ($currentDir ? $currentDir . '/' : '') . $page;
-        $parts = explode('/', $combined);
+    // Resolve relative paths
+    $page = $slug;
+    if (strpos($slug, './') === 0 || strpos($slug, '../') === 0) {
+        $dir = dirname($safePagePath);
+        $parts = array_filter(explode('/', $dir . '/' . $slug), function($p) { return $p !== '' && $p !== '.'; });
         $stack = [];
         foreach ($parts as $part) {
-            if ($part === '.' || $part === '') continue;
             if ($part === '..') {
                 array_pop($stack);
             } else {
@@ -100,7 +90,9 @@ $contentHtml = preg_replace_callback('/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/', funct
     }
     
     return '<a href="?page=' . urlencode($page) . '">' . $title . '</a>';
-}, $contentHtml);
+}, $markdown);
+
+$contentHtml = $parsedown->text($content);
 
 $title = QW_SITE_NAME;
 if (preg_match('/<h1>(.*?)<\/h1>/', $contentHtml, $matches)) {
@@ -124,6 +116,11 @@ if (file_exists($sidebarPath)) {
     $sidebarHtml = $parsedown->text(file_get_contents($sidebarPath));
 } else {
     $sidebarHtml = get_wiki_sitemap(QW_DIR_WIKI, $activeLang);
+}
+
+$langListHtml = "";
+foreach ($i18n as $code => $data) {
+    $langListHtml .= '<li><a href="?page=' . urlencode($requestedPage) . '&lang=' . $code . '">' . htmlspecialchars($data['lang_name']) . '</a></li>';
 }
 
 $htmlTemplate = <<<HTML
@@ -161,7 +158,7 @@ $htmlTemplate = <<<HTML
         .prose pre { background: #f8f8f8; border: 1px solid #ddd; padding: 10px; overflow-x: auto; font-family: monospace; }
         .prose code { background: #f4f4f4; padding: 2px 4px; border-radius: 3px; font-family: monospace; }
         footer { padding: 20px; border-top: 1px solid var(--dw-border); text-align: right; font-size: 0.8rem; color: #666; }
-        .footer-logo { font-weight: bold; color: #ccc; }
+        .footer-logo { font-weight: bold; color: #ccc; cursor: pointer; }
         @media (max-width: 768px) { .wrapper { flex-direction: column; } aside { width: 100%; border-right: none; border-bottom: 1px solid var(--dw-border); } }
     </style>
 </head>
@@ -182,8 +179,7 @@ $htmlTemplate = <<<HTML
 
             <h3>{{L_LANGS}}</h3>
             <ul>
-                <li><a href="?page={{PAGE}}&lang=tr">Türkçe</a></li>
-                <li><a href="?page={{PAGE}}&lang=en">English</a></li>
+                {{LANG_LIST}}
             </ul>
         </aside>
         <main>
@@ -194,7 +190,7 @@ $htmlTemplate = <<<HTML
     <footer>
         <div class="footer-info">{{L_LAST_MOD}}: {{LAST_MOD}}</div>
         <div class="footer-info">{{L_CREATION}}: {{CREATION}}</div>
-        <div class="footer-logo">{{L_DRIVEN_BY}} Qwiki</div>
+        <div class="footer-logo" onclick="window.location.href='https://github.com/kerem3338/qwiki';">{{L_DRIVEN_BY}} Qwiki</div>
     </footer>
 </body>
 </html>
@@ -203,9 +199,17 @@ HTML;
 $tpl = new QTemplate($htmlTemplate);
 $tpl->setI18n($i18n, $activeLang);
 $tpl->set("TITLE", $title)->set("SITE_NAME", QW_SITE_NAME)->set("SITE_TAGLINE", QW_SITE_TAGLINE);
+$tpl->set("QWIKI_INFO", sprintf(
+    "Qwiki %s - Modular Markdown Wiki Engine<br>Running on %s<br>Memory Usage: %.2f MB
+<br>Server Software: %s<br><br>QWiki is licensed under The MIT License",
+    QW_VERSION,
+    php_uname('s'),
+    memory_get_usage() / 1048576,
+    $_SERVER['SERVER_SOFTWARE']
+));
 $tpl->set("CONTENT", $contentHtml)->set("SIDEBAR", $sidebarHtml)->set("PAGE", $requestedPage ?: QW_PAGE_INDEX);
-$tpl->set("TRANSLATIONS", $translationsHtml);
-$tpl->set("PAGE_BREADCRUMB", str_replace(DIRECTORY_SEPARATOR, " » ", $safePagePath ?: DEFAULT_PAGE));
+$tpl->set("TRANSLATIONS", $translationsHtml)->set("LANG_LIST", $langListHtml);
+$tpl->set("PAGE_BREADCRUMB", str_replace(DIRECTORY_SEPARATOR, " » ", $safePagePath ?: QW_PAGE_INDEX));
 $tpl->set("L_NAV", $lang['nav'])->set("L_HOME", $lang['home'])->set("L_ABOUT", $lang['about']);
 $tpl->set("L_LANGS", $lang['langs'])->set("L_TRACE", $lang['trace'])->set("L_START", $lang['start']);
 $tpl->set("L_LAST_MOD", $lang['last_mod'])->set("L_DRIVEN_BY", $lang['driven_by']);

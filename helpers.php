@@ -25,40 +25,32 @@ class QTemplate {
         $output = $this->template;
 
         // 1. Handle raw content injections FIRST using strtr.
-        // This merges the Markdown body, Sidebar, and Translation list into the template.
         $replace = [];
-        $rawKeys = ['CONTENT', 'SIDEBAR', 'TRANSLATIONS'];
+        $rawKeys = ['CONTENT', 'SIDEBAR', 'TRANSLATIONS', 'LANG_LIST', 'QWIKI_INFO'];
         foreach ($rawKeys as $key) {
             if (isset($this->vars[$key])) {
                 $replace['{{' . $key . '}}'] = $this->vars[$key];
                 $replace['{{ ' . $key . ' }}'] = $this->vars[$key];
             }
         }
-        $output = strtr($output, $replace);
+        $output = str_replace(array_keys($replace), array_values($replace), $output);
 
-        // 2. Resolve variables and translations recursively on the full merged output.
-        // (Max 3 levels to resolve tags within variables or translated strings)
+        // 2. Resolve variables and translations recursively
         for ($i = 0; $i < 3; $i++) {
             $changed = false;
             $output = preg_replace_callback('/{{\s*(.*?)\s*}}/', function($matches) use (&$changed) {
                 $raw = trim($matches[1]);
                 
-                // Do not re-process raw injection keys if they appear as text in the content.
-                if (in_array($raw, ['CONTENT', 'SIDEBAR', 'TRANSLATIONS'])) {
+                if (in_array($raw, ['CONTENT', 'SIDEBAR', 'TRANSLATIONS', 'LANG_LIST', 'QWIKI_INFO'])) {
                     return $matches[0];
                 }
 
-                // Support {{ translate:KEY:LANG }} or {{ translate:KEY:SITE_LANG }}
                 if (strpos($raw, 'translate:') === 0) {
                     $changed = true;
                     $parts = explode(':', $raw);
                     $key = strtolower(trim($parts[1] ?? ''));
                     $langCode = trim($parts[2] ?? 'SITE_LANG');
-                    
-                    if ($langCode === 'SITE_LANG') {
-                        $langCode = $this->activeLang;
-                    }
-                    
+                    if ($langCode === 'SITE_LANG') $langCode = $this->activeLang;
                     return $this->i18n[$langCode][$key] ?? $matches[0];
                 }
 
@@ -67,7 +59,8 @@ class QTemplate {
                 
                 $changed = true;
                 $val = $this->vars[$key];
-                return htmlspecialchars($val, ENT_QUOTES, 'UTF-8');
+                $rawKeys = ['CONTENT', 'SIDEBAR', 'TRANSLATIONS', 'LANG_LIST', 'QWIKI_INFO'];
+                return in_array($key, $rawKeys) ? $val : htmlspecialchars($val, ENT_QUOTES, 'UTF-8');
             }, $output);
 
             if (!$changed) break;
@@ -77,66 +70,52 @@ class QTemplate {
     }
 }
 
-function get_wiki_sitemap($dir, $activeLang = "en", $base = "") {
+function get_wiki_sitemap($dir, $lang = 'en', $base = '') {
     $html = "<ul>";
-    $items = array_diff(scandir($dir), [".", "..", "404.md", "sidebar.md"]);
-    
-    $processedSlugs = [];
+    $items = scandir($dir);
+    natcasesort($items);
 
     foreach ($items as $item) {
-        if (strpos($item, "__") === 0 && substr($item, -2) === "__") continue;
+        if ($item === '.' || $item === '..' || strpos($item, '__') === 0 || substr($item, -2) === '__') continue;
         
         $path = $dir . DIRECTORY_SEPARATOR . $item;
+        
         if (is_dir($path)) {
-            $folderTitle = ucwords(str_replace(["-", "_"], " ", $item));
-            $slug = $base . $item;
-            
-            $indexPath = $path . DIRECTORY_SEPARATOR . "index." . $activeLang . ".md";
-            if (!file_exists($indexPath)) $indexPath = $path . DIRECTORY_SEPARATOR . "index.md";
-            
+            $title = ucwords($item);
+            $indexPath = $path . DIRECTORY_SEPARATOR . "index.md";
             if (file_exists($indexPath)) {
-                $indexContent = file_get_contents($indexPath);
-                if (preg_match('/^#\s+(.+)$/m', $indexContent, $matches)) {
-                    $folderTitle = trim($matches[1]);
-                }
-                $html .= "<li><a href='?page=" . urlencode($slug . "/index") . "'><strong>" . htmlspecialchars($folderTitle) . "</strong></a>" . get_wiki_sitemap($path, $activeLang, $slug . "/") . "</li>";
-            } else {
-                $html .= "<li><strong>" . htmlspecialchars($folderTitle) . "</strong>" . get_wiki_sitemap($path, $activeLang, $slug . "/") . "</li>";
+                $content = file_get_contents($indexPath);
+                if (preg_match('/^#\s+(.+)$/m', $content, $matches)) $title = trim($matches[1]);
             }
-        } else if (pathinfo($item, PATHINFO_EXTENSION) === "md") {
+            
+            $relPath = ($base ? $base . '/' : '') . $item;
+            $html .= "<li><a href='?page=" . urlencode($relPath . "/index") . "'><strong>$title</strong></a>";
+            $html .= get_wiki_sitemap($path, $lang, $relPath);
+            $html .= "</li>";
+        } else {
+            if (pathinfo($item, PATHINFO_EXTENSION) !== 'md') continue;
+            
             $filename = pathinfo($item, PATHINFO_FILENAME);
-            $parts = explode(".", $filename);
-            $slug = $parts[0];
+            if (strpos($filename, '.') !== false) continue;
+            if ($filename === 'index') continue;
+
+            $content = file_get_contents($path);
+            $title = ucwords(str_replace(['-', '_'], ' ', $filename));
+            if (preg_match('/^#\s+(.+)$/m', $content, $matches)) $title = trim($matches[1]);
             
-            if (in_array($slug, $processedSlugs)) continue;
-            if ($slug === "index" && $base !== "") continue;
-            
-            $processedSlugs[] = $slug;
-            
-            $bestFile = $slug . "." . $activeLang . ".md";
-            if (!file_exists($dir . DIRECTORY_SEPARATOR . $bestFile)) {
-                $bestFile = $slug . ".md";
-                if (!file_exists($dir . DIRECTORY_SEPARATOR . $bestFile)) continue;
-            }
-            
-            $pageContent = file_get_contents($dir . DIRECTORY_SEPARATOR . $bestFile);
-            $title = ucwords(str_replace(["-", "_"], " ", $slug));
-            if (preg_match('/^#\s+(.+)$/m', $pageContent, $matches)) {
-                $title = trim($matches[1]);
-            }
-            
-            $html .= "<li><a href='?page=" . urlencode($base . $slug) . "'>" . htmlspecialchars($title) . "</a></li>";
+            $linkPath = ($base ? $base . '/' : '') . $filename;
+            $html .= "<li><a href='?page=" . urlencode($linkPath) . "'>$title</a></li>";
         }
     }
-    return $html . "</ul>";
+    
+    $html .= "</ul>";
+    return ($html === "<ul></ul>") ? "" : $html;
 }
 
 function get_available_translations($slug, $wikiRoot, $i18n) {
-    $translations = [];
-    $fullPath = $wikiRoot . DIRECTORY_SEPARATOR . $slug;
-    $dir = dirname($fullPath);
+    $dir = dirname($wikiRoot . DIRECTORY_SEPARATOR . $slug);
     $baseName = basename($slug);
-    
+    $translations = [];
     if (!is_dir($dir)) return [];
     
     $items = scandir($dir);

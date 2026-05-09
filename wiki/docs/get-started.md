@@ -3,16 +3,19 @@
 Qwiki is designed to be up and running in minutes. Follow these simple steps:
 
 ## 1. Installation
-Before running you need a copy of QWiki, you can install source code like below;
-```shell
-git clone https://github.com/kerem3338/qwiki
-```
-After that you are ready, {{ translate:see_link:SITE_LANG }}: [[ ./customization|Customization]].
+Upload the following core files to your web server:
+- `wiki.php`: The main entry point and engine.
+- `config.php`: Centralized site-wide settings.
+- `helpers.php`: Core logic and template engine.
+- `locales.php`: Language translations for the UI.
+- `Parsedown.php`: The Markdown parser.
+
 ## 2. Configuration
-Open `wiki.php` and update the constants at the top:
+Open `config.php` and update the constants:
 - `QW_SITE_NAME`: Your project's name.
 - `QW_SITE_TAGLINE`: A short description.
 - `QW_DIR_WIKI`: Folder for your content (default is `wiki`).
+- `QW_DISABLE_INFO_PAGE`: Set to `true` to hide the system info page.
 
 ## 3. Creating Content
 Create a folder named `wiki` (or whatever you set in `QW_DIR_WIKI`). 

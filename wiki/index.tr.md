@@ -11,3 +11,4 @@ Qwiki, sadelik ve hız için tasarlanmış, **süper hafif**, dosya tabanlı bir
 - **Dinamik Kenar Çubuğu**: Klasörlerinizi otomatik olarak tarar.
 - **Güvenli**: Yerleşik yol tarama (path traversal) ve XSS koruması.
 
+[[__wiki__/info|Sistem Bilgileri]]

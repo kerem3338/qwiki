@@ -1,0 +1,3 @@
+# QWiki
+
+{{ QWIKI_INFO }}

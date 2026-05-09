@@ -10,3 +10,5 @@ Qwiki is a **super-lightweight**, file-based wiki engine designed for simplicity
 - **Localized**: Support for multiple languages via `filename.lang.md`.
 - **Dynamic Sidebar**: Automatically scans your folders.
 - **Secure**: Built-in path traversal and XSS protection.
+
+[[__wiki__/info|System Info]]
